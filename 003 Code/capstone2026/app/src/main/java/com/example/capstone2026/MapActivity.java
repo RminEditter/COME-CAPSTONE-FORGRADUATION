@@ -69,9 +69,17 @@ public class MapActivity extends AppCompatActivity {
 
     // 바텀시트 관련 UI
     private BottomSheetBehavior<View> bottomSheetBehavior;
-    private TextView tvCafeName, tvCafeAddress, tvCafeReason;
-    private ChipGroup chipGroupCafeTags;
-    private Button btnOpenDetail;
+    private androidx.recyclerview.widget.RecyclerView cafeList;
+    private MapCafeListAdapter listAdapter;
+    private TextView resultCount, resultHint, resultEmpty;
+    private Button searchArea;
+    private final List<CafeMapItem> searchResults = new ArrayList<>();
+    private double[] searchBounds;
+    private double distanceLat, distanceLng;
+    private boolean dataLoaded, styleReady, searchAfterMove, userMovedMap;
+    private int dataGeneration;
+    private String restoredSelection;
+    private Marker selectedMarker;
     private CafeMapItem selectedCafeItem;
 
     private FirebaseFirestore db;
@@ -99,6 +107,20 @@ public class MapActivity extends AppCompatActivity {
         MapLibre.getInstance(this);
         setContentView(R.layout.activity_map);
 
+        ProfileUi.applyInsets(findViewById(R.id.mapRoot));
+        searchArea = findViewById(R.id.btnSearchMapArea);
+        searchArea.setOnClickListener(v -> { if (dataLoaded) searchThisArea(); else if (styleReady) loadCafeData(); });
+        if (savedInstanceState != null) {
+            searchBounds = savedInstanceState.getDoubleArray("mapSearchBounds");
+            selectedDistrict = savedInstanceState.getString("mapDistrict", "전체");
+            matchAllTags = savedInstanceState.getBoolean("mapMatchAll", true);
+            userMovedMap = true;
+            restoredSelection = savedInstanceState.getString("mapSelection");
+            java.util.ArrayList<String> savedTags = savedInstanceState.getStringArrayList("mapTags");
+            if (savedTags != null) for (String value : savedTags) {
+                Tag tag = SurveyPreferences.parseTag(value); if (tag != null) selectedTagFilters.add(tag);
+            }
+        }
         db = FirebaseFirestore.getInstance();
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
 
@@ -120,8 +142,10 @@ public class MapActivity extends AppCompatActivity {
 
         mapView.getMapAsync(map -> {
             mapLibreMap = map;
+            mapLibreMap.getUiSettings().setRotateGesturesEnabled(false);
+            mapLibreMap.getUiSettings().setTiltGesturesEnabled(false);
 
-            mapLibreMap.setCameraPosition(
+            if (savedInstanceState == null) mapLibreMap.setCameraPosition(
                     new org.maplibre.android.camera.CameraPosition.Builder()
                             .target(new LatLng(36.3504, 127.3845))
                             .zoom(12.0)
@@ -129,13 +153,19 @@ public class MapActivity extends AppCompatActivity {
             );
 
             mapLibreMap.setStyle("https://tiles.openfreemap.org/styles/liberty", style -> {
+                styleReady = true;
                 loadCafeData();
                 checkLocationPermission();
             });
 
             // 지도 이동/확대가 끝나면 현재 화면에 맞게 마커를 다시 계산합니다.
             mapLibreMap.addOnCameraIdleListener(() -> {
-                if (!allCafeItems.isEmpty()) showFilteredCafeMarkers();
+                if (!dataLoaded) return;
+                if (searchAfterMove || searchBounds == null) { searchAfterMove = false; searchThisArea(); }
+                else { renderMarkers(); searchArea.setText("이 지역에서 검색"); }
+            });
+            mapLibreMap.addOnCameraMoveStartedListener(reason -> {
+                if (reason == 1) userMovedMap = true;
             });
 
             // 💡 [2번 기능] 마커 터치 시 바텀시트 오픈
@@ -146,7 +176,7 @@ public class MapActivity extends AppCompatActivity {
 
                 CafeMapItem cafe = markerCafeMap.get(marker.getId());
                 if (cafe != null) {
-                    showCafeBottomSheet(cafe);
+                    selectCafe(cafe, false);
                 }
                 return true;
             });
@@ -170,56 +200,65 @@ public class MapActivity extends AppCompatActivity {
     }
 
     private void initBottomSheet() {
-        View bottomSheet = findViewById(R.id.bottomSheetLayout);
-        if (bottomSheet != null) {
-            bottomSheetBehavior = BottomSheetBehavior.from(bottomSheet);
-            bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
-
-            tvCafeName = findViewById(R.id.tvCafeName);
-            tvCafeAddress = findViewById(R.id.tvCafeAddress);
-            tvCafeReason = findViewById(R.id.tvCafeReason);
-            chipGroupCafeTags = findViewById(R.id.chipGroupCafeTags);
-            btnOpenDetail = findViewById(R.id.btnOpenDetail);
-
-            btnOpenDetail.setOnClickListener(v -> {
-                if (selectedCafeItem != null) {
-                    openCafeDetail(selectedCafeItem);
-                }
-            });
-        }
+        View sheet = findViewById(R.id.mapResultsSheet);
+        bottomSheetBehavior = BottomSheetBehavior.from(sheet);
+        bottomSheetBehavior.setHideable(false);
+        bottomSheetBehavior.setPeekHeight(dp(176));
+        bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
+        sheet.post(() -> {
+            if (isDestroyed()) return;
+            android.view.ViewGroup.LayoutParams params = sheet.getLayoutParams();
+            params.height = (int) (((View) sheet.getParent()).getHeight() * .68f);
+            sheet.setLayoutParams(params);
+        });
+        resultCount = findViewById(R.id.mapResultCount);
+        resultHint = findViewById(R.id.mapResultHint);
+        resultEmpty = findViewById(R.id.mapResultEmpty);
+        cafeList = findViewById(R.id.mapCafeList);
+        cafeList.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
+        listAdapter = new MapCafeListAdapter(new MapCafeListAdapter.Listener() {
+            public void select(CafeMapItem cafe) { selectCafe(cafe, true); }
+            public void detail(CafeMapItem cafe) { openCafeDetail(cafe); }
+        });
+        cafeList.setAdapter(listAdapter);
+        Button toggle = findViewById(R.id.mapListToggle);
+        toggle.setOnClickListener(v -> bottomSheetBehavior.setState(
+                bottomSheetBehavior.getState() == BottomSheetBehavior.STATE_EXPANDED
+                        ? BottomSheetBehavior.STATE_COLLAPSED : BottomSheetBehavior.STATE_EXPANDED));
+        bottomSheetBehavior.addBottomSheetCallback(new BottomSheetBehavior.BottomSheetCallback() {
+            @Override public void onStateChanged(@NonNull View view, int state) {
+                toggle.setText(state == BottomSheetBehavior.STATE_EXPANDED ? "목록 접기 ▾" : "목록 펼치기 ▴");
+            }
+            @Override public void onSlide(@NonNull View view, float offset) { }
+        });
     }
 
-    // 마커 클릭 시 바텀시트에 데이터 채우고 올리기
-    private void showCafeBottomSheet(CafeMapItem cafe) {
-        this.selectedCafeItem = cafe;
-        tvCafeName.setText(cafe.name);
-
-        // 내 위치와의 거리 계산
-        String distanceStr = "";
-        if (lastKnownLocation != null) {
-            float[] results = new float[1];
-            Location.distanceBetween(lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude(),
-                    cafe.latitude, cafe.longitude, results);
-            int meters = Math.round(results[0]);
-            distanceStr = meters >= 1000 ? String.format(" • %.1fkm", meters / 1000.0) : " • " + meters + "m";
+    private void selectCafe(CafeMapItem cafe, boolean fromList) {
+        userMovedMap = true;
+        selectedCafeItem = cafe;
+        int position = listAdapter.select(cafe.id);
+        if (fromList) {
+            bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
+            // Move the selected pin into the uncovered portion of the map.
+            mapLibreMap.setPadding(0, 0, 0, dp(176));
+            mapLibreMap.animateCamera(CameraUpdateFactory.newLatLngZoom(
+                    new LatLng(cafe.latitude, cafe.longitude), Math.max(15, mapLibreMap.getCameraPosition().zoom)));
+        } else {
+            bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
         }
+        if (position >= 0) ((androidx.recyclerview.widget.LinearLayoutManager)cafeList.getLayoutManager())
+                .scrollToPositionWithOffset(position, 0);
+        renderMarkers();
+    }
 
-        tvCafeAddress.setText(cafe.address + distanceStr);
-
-        // 태그 칩 세팅
-        chipGroupCafeTags.removeAllViews();
-        for (Tag tag : cafe.rawTags) {
-            Chip chip = new Chip(this);
-            chip.setText("#" + tag.getKoreanLabel());
-            MapTagIcons.styleChip(chip, MapTagStyle.forTag(tag));
-            chip.setClickable(false);
-            chip.setCheckable(false);
-            chipGroupCafeTags.addView(chip);
-        }
-
-        String reason = buildMapRecommendationReason(cafe);
-        tvCafeReason.setText(reason);
-        bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+    private void searchThisArea() {
+        if (!styleReady || !dataLoaded || mapView.getWidth() == 0 || mapView.getHeight() == 0) return;
+        LatLng nw = mapLibreMap.getProjection().fromScreenLocation(new PointF(0,0));
+        LatLng se = mapLibreMap.getProjection().fromScreenLocation(new PointF(mapView.getWidth(),
+                Math.max(1, mapView.getHeight() - dp(176))));
+        searchBounds = new double[]{se.getLatitude(), nw.getLongitude(), nw.getLatitude(), se.getLongitude()};
+        showFilteredCafeMarkers();
+        searchArea.setText("현재 지역 다시 검색");
     }
 
     private String buildMapRecommendationReason(CafeMapItem cafe) {
@@ -403,13 +442,16 @@ public class MapActivity extends AppCompatActivity {
         );
         districtAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinnerDistrict.setAdapter(districtAdapter);
-        spinnerDistrict.setSelection(0);
+        spinnerDistrict.setSelection(java.util.Arrays.asList(districtItems).indexOf(selectedDistrict));
 
         spinnerDistrict.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                selectedDistrict = districtItems[position];
-                showFilteredCafeMarkers();
+                String next = districtItems[position];
+                if (next.equals(selectedDistrict)) return;
+                selectedDistrict = next;
+                userMovedMap = true;
+                searchAfterMove = true;
                 moveCameraToDistrict(selectedDistrict);
             }
 
@@ -419,69 +461,83 @@ public class MapActivity extends AppCompatActivity {
     }
 
     private void loadCafeData() {
-        db.collection("cafes").get().addOnCompleteListener(task -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (!task.isSuccessful() || task.getResult() == null) {
-                Toast.makeText(this, "카페 정보를 불러오지 못했습니다.", Toast.LENGTH_SHORT).show();
-                return;
+        final int generation = ++dataGeneration;
+        resultCount.setText("카페 불러오는 중…");
+        searchArea.setEnabled(false);
+        db.collection("cafes").get().continueWith(RecommendationLoader.COMPUTATION, task -> {
+            if (!task.isSuccessful()) throw task.getException();
+            List<CafeMapItem> items = new ArrayList<>();
+            for (Recommender.CafeModel model : RecommendationLoader.models(task.getResult())) {
+                if (!Double.isFinite(model.lat) || !Double.isFinite(model.lng)
+                        || Math.abs(model.lat)>90 || Math.abs(model.lng)>180 || (model.lat==0 && model.lng==0)) continue;
+                StringBuilder tags = new StringBuilder();
+                for (Tag tag : model.tags) tags.append("#").append(tag.getKoreanLabel()).append(" ");
+                items.add(new CafeMapItem(model.id,model.name,model.address == null ? "" : model.address,
+                        tags.toString(),java.util.Arrays.asList(model.tags),model.lat,model.lng));
             }
-
-            allCafeItems.clear();
-
-            for (QueryDocumentSnapshot document : task.getResult()) {
-                if (!CafeDiscoveryPolicy.isDiscoverable(document.getData())) continue;
-                String cafeId = document.getString("id");
-                String cafeName = document.getString("name");
-                String address = document.getString("address");
-                Double latitude = document.getDouble("latitude");
-                Double longitude = document.getDouble("longitude");
-
-                if (latitude == null || longitude == null) continue;
-
-                List<Tag> tagEnums = new ArrayList<>();
-                StringBuilder tagText = new StringBuilder();
-                Object tagsObject = document.get("tags");
-
-                if (tagsObject instanceof List<?>) {
-                    List<?> tagList = (List<?>) tagsObject;
-                    for (Object tagObject : tagList) {
-                        if (tagObject instanceof String) {
-                            try {
-                                Tag tag = Tag.valueOf(((String) tagObject).trim().toUpperCase());
-                                tagEnums.add(tag);
-                                tagText.append("#").append(tag.getKoreanLabel()).append(" ");
-                            } catch (IllegalArgumentException ignored) {}
-                        }
-                    }
-                }
-
-                CafeMapItem cafe = new CafeMapItem(
-                        cafeId != null ? cafeId : document.getId(),
-                        cafeName != null ? cafeName : "카페",
-                        address != null ? address : "",
-                        tagText.toString(),
-                        tagEnums,
-                        latitude,
-                        longitude
-                );
-
-                allCafeItems.add(cafe);
+            return items;
+        }).addOnCompleteListener(task -> {
+            if (isFinishing() || isDestroyed() || generation != dataGeneration) return;
+            searchArea.setEnabled(true);
+            if (!task.isSuccessful()) {
+                resultCount.setText("카페 정보를 불러오지 못했어요");
+                resultEmpty.setText("연결 상태를 확인하고 다시 불러오기를 눌러주세요.");
+                resultEmpty.setVisibility(View.VISIBLE);
+                searchArea.setText("카페 다시 불러오기"); return;
             }
-
-            showFilteredCafeMarkers();
+            allCafeItems.clear(); allCafeItems.addAll(task.getResult()); dataLoaded = true;
+            if (searchBounds == null) searchThisArea(); else showFilteredCafeMarkers();
+            if (restoredSelection != null) {
+                for (CafeMapItem cafe : searchResults) if (cafe.id.equals(restoredSelection)) selectedCafeItem = cafe;
+                restoredSelection = null; showFilteredCafeMarkers();
+            }
+            loadRatings();
+            if (searchBounds == null) mapView.post(this::searchThisArea);
         });
     }
 
-    // 💡 [1번 기능] 마커 렌더링 필터링 및 대용량 최적화
-    private void showFilteredCafeMarkers() {
-        if (mapLibreMap == null) return;
+    private void loadRatings() {
+        List<Recommender.CafeModel> models = new ArrayList<>();
+        for (CafeMapItem cafe : allCafeItems) models.add(new Recommender.CafeModel(cafe.id,cafe.name,cafe.address,
+                cafe.rawTags.toArray(new Tag[0]),cafe.latitude,cafe.longitude));
+        db.collection("visit_records").get().continueWith(RecommendationLoader.COMPUTATION, task -> {
+            if (!task.isSuccessful()) throw task.getException();
+            return new CafeIdentity(models).aggregate(VisitRecordRepository.records(task.getResult()));
+        }).addOnCompleteListener(task -> {
+            if (isFinishing() || isDestroyed()) return;
+            listAdapter.ratings(task.isSuccessful() ? task.getResult() : new HashMap<>(), task.isSuccessful());
+        });
+    }
 
+    private void showFilteredCafeMarkers() {
+        if (!dataLoaded || searchBounds == null) return;
+        distanceLat = lastKnownLocation == null ? (searchBounds[0]+searchBounds[2])/2 : lastKnownLocation.getLatitude();
+        distanceLng = lastKnownLocation == null ? (searchBounds[1]+searchBounds[3])/2 : lastKnownLocation.getLongitude();
+        searchResults.clear();
+        searchResults.addAll(MapSearchResults.select(allCafeItems, selectedDistrict, selectedTagFilters, matchAllTags,
+                searchBounds[0], searchBounds[1], searchBounds[2], searchBounds[3], distanceLat, distanceLng));
+        if (selectedCafeItem != null && !searchResults.contains(selectedCafeItem)) selectedCafeItem = null;
+        resultCount.setText("검색한 지역의 카페 " + searchResults.size() + "곳");
+        resultHint.setText("거리순 · " + (lastKnownLocation == null ? "검색 지역 중심 기준" : "내 위치 기준")
+                + " · 마커가 겹쳐도 목록에는 모두 표시");
+        resultEmpty.setText("조건에 맞는 카페가 없어요. 필터를 줄이거나 다른 지역에서 검색해보세요.");
+        resultEmpty.setVisibility(searchResults.isEmpty() ? View.VISIBLE : View.GONE);
+        listAdapter.submit(searchResults,distanceLat,distanceLng,selectedCafeItem == null ? null : selectedCafeItem.id);
+        renderMarkers();
+    }
+
+    private void renderMarkers() {
+        if (!styleReady) return;
         final int generation = ++markerGeneration;
         markerHandler.removeCallbacksAndMessages(null);
-        if (bottomSheetBehavior != null) bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
-        selectedCafeItem = null;
+        if (selectedMarker != null) { markerCafeMap.remove(selectedMarker.getId()); mapLibreMap.removeMarker(selectedMarker); selectedMarker = null; }
+        if (selectedCafeItem != null) {
+            selectedMarker = mapLibreMap.addMarker(new MarkerOptions().position(new LatLng(selectedCafeItem.latitude,selectedCafeItem.longitude))
+                    .title(selectedCafeItem.name).icon(tagIcons.icon(selectedCafeItem.rawTags,selectedTagFilters,true)));
+            markerCafeMap.put(selectedMarker.getId(),selectedCafeItem);
+        }
         final List<Tag> markerTags = new ArrayList<>(selectedTagFilters);
-        List<CafeMapItem> matches = MapCafeFilter.select(allCafeItems, selectedDistrict, selectedTagFilters, matchAllTags);
+        List<CafeMapItem> matches = new ArrayList<>(searchResults);
         // 숫자 클러스터 대신 확대 수준에 맞춰 작은 화면 격자당 카페 1개만 표시합니다.
         // 화면 밖 카페는 그리지 않으며, 확대할수록 더 많은 개별 마커가 나타납니다.
         List<CafeMapItem> visible = new ArrayList<>();
@@ -493,9 +549,15 @@ public class MapActivity extends AppCompatActivity {
             float spacing = (zoom < 12 ? 42f : zoom < 14 ? 32f : zoom < 16 ? 22f : 0f) * density;
             java.util.HashSet<String> usedCells = new java.util.HashSet<>();
             for (CafeMapItem cafe : matches) {
+                if (cafe == selectedCafeItem) continue;
                 PointF p = mapLibreMap.getProjection().toScreenLocation(
                         new LatLng(cafe.latitude, cafe.longitude));
                 if (p.x < 0 || p.y < 0 || p.x > mapWidth || p.y > mapHeight) continue;
+                if (selectedCafeItem != null) {
+                    PointF selectedPoint = mapLibreMap.getProjection().toScreenLocation(
+                            new LatLng(selectedCafeItem.latitude, selectedCafeItem.longitude));
+                    if (Math.hypot(p.x-selectedPoint.x,p.y-selectedPoint.y) < dp(30)) continue;
+                }
                 if (spacing > 0) {
                     String cell = ((int) Math.floor(p.x / spacing)) + ":" +
                             ((int) Math.floor(p.y / spacing));
@@ -559,10 +621,12 @@ public class MapActivity extends AppCompatActivity {
                 Location location = locationResult.getLastLocation();
                 if (location == null) return;
 
+                boolean firstLocation = lastKnownLocation == null;
                 lastKnownLocation = location;
                 updateCurrentLocationMarker(location);
 
-                if (!movedToCurrentLocation) {
+                if (firstLocation && dataLoaded) showFilteredCafeMarkers();
+                if (!movedToCurrentLocation && !userMovedMap) {
                     movedToCurrentLocation = true;
                     moveToCurrentLocation();
                 }
@@ -623,6 +687,7 @@ public class MapActivity extends AppCompatActivity {
             return;
         }
 
+        searchAfterMove = true;
         mapLibreMap.animateCamera(CameraUpdateFactory.newLatLngZoom(
                 new LatLng(lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude()), 15.0));
     }
@@ -654,10 +719,15 @@ public class MapActivity extends AppCompatActivity {
     }
 
     @Override protected void onStart() { super.onStart(); mapView.onStart(); }
-    @Override protected void onResume() { super.onResume(); mapView.onResume(); if (mapLibreMap != null) checkLocationPermission(); }
+    @Override protected void onResume() { super.onResume(); mapView.onResume(); if (styleReady) checkLocationPermission(); if (dataLoaded) loadRatings(); }
     @Override protected void onPause() { super.onPause(); stopLocationUpdates(); mapView.onPause(); }
     @Override protected void onStop() { super.onStop(); mapView.onStop(); }
-    @Override protected void onSaveInstanceState(@NonNull Bundle outState) { super.onSaveInstanceState(outState); mapView.onSaveInstanceState(outState); }
+    @Override protected void onSaveInstanceState(@NonNull Bundle outState) { super.onSaveInstanceState(outState); mapView.onSaveInstanceState(outState);
+        outState.putDoubleArray("mapSearchBounds",searchBounds); outState.putString("mapDistrict",selectedDistrict);
+        outState.putBoolean("mapMatchAll",matchAllTags);
+        outState.putString("mapSelection",selectedCafeItem == null ? null : selectedCafeItem.id);
+        java.util.ArrayList<String> tags = new java.util.ArrayList<>(); for(Tag tag:selectedTagFilters) tags.add(tag.name());
+        outState.putStringArrayList("mapTags",tags); }
     @Override public void onLowMemory() { super.onLowMemory(); mapView.onLowMemory(); }
     @Override protected void onDestroy() { markerGeneration++; markerHandler.removeCallbacksAndMessages(null); super.onDestroy(); stopLocationUpdates(); mapView.onDestroy(); }
 

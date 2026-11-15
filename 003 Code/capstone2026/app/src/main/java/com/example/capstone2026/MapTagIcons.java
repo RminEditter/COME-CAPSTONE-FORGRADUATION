@@ -38,10 +38,12 @@ final class MapTagIcons {
         chip.setCheckedIconVisible(false);
     }
 
-    Icon icon(List<Tag> tags, List<Tag> selected) {
+    Icon icon(List<Tag> tags, List<Tag> selected) { return icon(tags, selected, false); }
+
+    Icon icon(List<Tag> tags, List<Tag> selected, boolean highlighted) {
         List<MapTagStyle> styles = MapTagStyle.markerStyles(tags, selected);
         MapTagStyle primary = styles.get(0);
-        String key = primary.name();
+        String key = primary.name() + highlighted;
         Icon cached = cache.get(key);
         if (cached != null) return cached;
 
@@ -52,7 +54,7 @@ final class MapTagIcons {
         canvas.scale(density, density);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         float cx = width / 2f;
-        p.setColor(Color.WHITE);
+        p.setColor(highlighted ? Color.BLACK : Color.WHITE);
         canvas.drawRoundRect(new RectF(0, 0, 34, 34), 12, 12, p);
         p.setColor(primary.color);
         canvas.drawRoundRect(new RectF(2, 2, 32, 32), 10, 10, p);

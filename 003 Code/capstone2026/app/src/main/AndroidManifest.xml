@@ -28,6 +28,7 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".AccountRecoveryActivity" android:exported="false" />
         <activity android:name=".LoginActivity" android:exported="false" />
         <activity android:name=".SignupActivity" android:exported="false" />
         <activity android:name=".FirstProfileActivity" android:exported="false" />
