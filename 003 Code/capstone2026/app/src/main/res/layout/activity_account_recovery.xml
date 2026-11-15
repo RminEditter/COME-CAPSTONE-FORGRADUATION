@@ -1,0 +1,24 @@
+<?xml version="1.0" ?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/authRoot" android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true" android:background="@color/ivory_bg">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp">
+        <TextView android:id="@+id/btnBack" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center" android:padding="12dp" android:text="‹  로그인으로 돌아가기" android:textColor="@color/brown_dark" android:clickable="true" android:focusable="true" android:background="?attr/selectableItemBackground"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="CAFE FIT" android:textSize="14sp" android:textColor="@color/text_dark" android:layout_marginBottom="12dp" android:letterSpacing="0.18" android:textStyle="bold"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="계정 찾기" android:textSize="30sp" android:textColor="@color/text_dark" android:layout_marginBottom="12dp" android:textStyle="bold" android:tag="profile_heading"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="다시 내 취향의 카페를 만날 수 있도록 도와드릴게요." android:textSize="15sp" android:textColor="@color/text_dark" android:layout_marginBottom="12dp"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:padding="20dp" android:orientation="vertical" android:background="@drawable/auth_card">
+            <com.google.android.material.tabs.TabLayout android:id="@+id/recoveryTabs" android:layout_width="match_parent" android:layout_height="wrap_content" app:tabMode="fixed">
+                <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="아이디 찾기"/>
+                <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="비밀번호 재설정"/>
+            </com.google.android.material.tabs.TabLayout>
+            <Space android:layout_width="1dp" android:layout_height="20dp"/>
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textSize="15sp" android:textColor="@color/text_dark" android:layout_marginBottom="12dp" android:id="@+id/recoveryGuide"/>
+            <LinearLayout android:id="@+id/resetForm" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="16dp" android:hint="가입한 이메일">
+                    <com.google.android.material.textfield.TextInputEditText android:id="@+id/recoveryEmail" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:singleLine="true" android:inputType="textEmailAddress" android:autofillHints="emailAddress" android:imeOptions="actionDone"/>
+                </com.google.android.material.textfield.TextInputLayout>
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnSendReset" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="8dp" android:background="@drawable/rounded_brown_button" android:text="재설정 메일 보내기" android:textColor="@color/white" android:textSize="16sp" android:textAllCaps="false"/>
+            </LinearLayout>
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textSize="14sp" android:textColor="@color/text_dark" android:layout_marginBottom="12dp" android:id="@+id/authStatus" android:accessibilityLiveRegion="polite" android:visibility="gone" android:layout_marginTop="12dp"/>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+ android:id="@+id/mapResultsSheet" android:layout_width="match_parent" android:layout_height="match_parent"
+ android:background="@color/surface_warm" android:orientation="vertical" android:elevation="12dp"
+ app:behavior_hideable="false" app:behavior_peekHeight="176dp"
+ app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior">
+ <Button android:id="@+id/mapListToggle" android:layout_width="match_parent" android:layout_height="48dp"
+ android:text="목록 펼치기 ▴" android:textColor="@color/brown_main" style="@style/Widget.AppCompat.Button.Borderless" />
+ <TextView android:id="@+id/mapResultCount" android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:paddingHorizontal="16dp" android:text="카페 불러오는 중…" android:textSize="18sp" android:textStyle="bold" android:textColor="@color/text_dark" android:accessibilityLiveRegion="polite" />
+ <TextView android:id="@+id/mapResultHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingVertical="6dp" android:textSize="12sp" android:textColor="@color/text_muted" />
+ <TextView android:id="@+id/mapResultEmpty" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:textColor="@color/text_muted" android:visibility="gone" />
+ <androidx.recyclerview.widget.RecyclerView android:id="@+id/mapCafeList" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:clipToPadding="false" android:paddingBottom="24dp" />
+</LinearLayout>
