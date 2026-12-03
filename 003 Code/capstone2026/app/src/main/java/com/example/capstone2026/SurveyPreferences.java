@@ -38,6 +38,13 @@ public final class SurveyPreferences {
         return new SurveyPreferences(new ArrayList<>(tags), priority);
     }
 
+    /** Explicit completion supports valid surveys with no preference tags; legacy tags remain compatible. */
+    public static boolean hasCompletedSurvey(Map<String, Object> data) {
+        if (data == null) return false;
+        if (data.containsKey("survey_completed")) return Boolean.TRUE.equals(data.get("survey_completed"));
+        return !from(data).tags.isEmpty();
+    }
+
     public static Tag parseTag(Object value) {
         if (!(value instanceof String)) return null;
         try {

@@ -51,6 +51,8 @@ public class MainActivity extends AppCompatActivity {
     private Runnable featuredAction;
     private FirebaseFirestore db;
     private FirebaseAuth mAuth;
+    private int surveyCheckRequest;
+    private TextView surveyLoading;
 
     private static final int LOCATION_PERMISSION_REQUEST = 1001;
 
@@ -96,6 +98,59 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        checkRequiredSurvey(currentUser.getUid());
+    }
+
+    private void checkRequiredSurvey(String uid) {
+        final int request = ++surveyCheckRequest;
+        findViewById(R.id.homeRoot).setVisibility(android.view.View.INVISIBLE);
+        if (surveyLoading == null) {
+            surveyLoading = new TextView(this);
+            surveyLoading.setText("취향 설문 내역을 확인하고 있어요…");
+            surveyLoading.setGravity(android.view.Gravity.CENTER);
+            surveyLoading.setTextSize(16);
+            ((android.view.ViewGroup) findViewById(android.R.id.content)).addView(surveyLoading,
+                    new android.view.ViewGroup.LayoutParams(-1, -1));
+        }
+        surveyLoading.setVisibility(android.view.View.VISIBLE);
+        db.collection("users").document(uid).get(com.google.firebase.firestore.Source.SERVER)
+                .addOnCompleteListener(task -> {
+                    if (isFinishing() || isDestroyed() || request != surveyCheckRequest) return;
+                    FirebaseUser user = mAuth.getCurrentUser();
+                    if (user == null || !uid.equals(user.getUid())) return;
+                    if (!task.isSuccessful()) {
+                        new androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle("설문 내역을 확인하지 못했어요")
+                                .setMessage("인터넷 연결을 확인해 주세요. 설문 내역을 확인한 후 시작할 수 있어요.")
+                                .setCancelable(false)
+                                .setPositiveButton("다시 시도", (d, w) -> checkRequiredSurvey(uid))
+                                .setNegativeButton("로그아웃", (d, w) -> {
+                                    mAuth.signOut();
+                                    startActivity(new Intent(this, LoginActivity.class)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                                    finish();
+                                }).show();
+                        return;
+                    }
+                    if (!SurveyPreferences.hasCompletedSurvey(task.getResult().getData())) {
+                        startActivity(new Intent(this, SurveyActivity.class)
+                                .putExtra(SurveyActivity.EXTRA_REQUIRED, true)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                        finish();
+                        return;
+                    }
+                    surveyLoading.setVisibility(android.view.View.GONE);
+                    findViewById(R.id.homeRoot).setVisibility(android.view.View.VISIBLE);
+                    loadHomeAfterSurveyCheck();
+                });
+    }
+
+    @Override protected void onPause() {
+        ++surveyCheckRequest;
+        super.onPause();
+    }
+
+    private void loadHomeAfterSurveyCheck() {
         SharedPreferences recentPrefs = AccountPreferences.open(this, "CafeFitRecent");
         String recentCafeName = recentPrefs.getString("recentCafe", "최근 본 카페가 없습니다.");
         txtRecentCafe.setText(recentCafeName);

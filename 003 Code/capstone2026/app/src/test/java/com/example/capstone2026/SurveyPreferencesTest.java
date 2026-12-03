@@ -43,4 +43,27 @@ public class SurveyPreferencesTest {
         assertTrue(preferences.tags.isEmpty());
         assertNull(preferences.priority);
     }
+    @Test public void newAccountOrProfileOnlyMustCompleteSurvey() {
+        assertFalse(SurveyPreferences.hasCompletedSurvey(null));
+        Map<String, Object> data = new HashMap<>();
+        data.put("nickname", "new member");
+        assertFalse(SurveyPreferences.hasCompletedSurvey(data));
+        data.put("user_tags", Collections.emptyList());
+        assertFalse(SurveyPreferences.hasCompletedSurvey(data));
+        data.put("user_tags", Arrays.asList("unknown"));
+        assertFalse(SurveyPreferences.hasCompletedSurvey(data));
+    }
+
+    @Test public void completedAndLegacySurveysCanEnterHome() {
+        Map<String, Object> data = new HashMap<>();
+        data.put("bean_tag", "BEAN_NUTTY");
+        assertTrue(SurveyPreferences.hasCompletedSurvey(data));
+        data.put("user_tags", Arrays.asList("DESSERT"));
+        assertTrue(SurveyPreferences.hasCompletedSurvey(data));
+        data.put("survey_completed", false);
+        assertFalse(SurveyPreferences.hasCompletedSurvey(data));
+        data.put("user_tags", Collections.emptyList());
+        data.put("survey_completed", true);
+        assertTrue(SurveyPreferences.hasCompletedSurvey(data));
+    }
 }

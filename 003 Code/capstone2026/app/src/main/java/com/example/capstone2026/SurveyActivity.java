@@ -32,6 +32,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class SurveyActivity extends AppCompatActivity {
+    public static final String EXTRA_REQUIRED = "required_survey";
+    private boolean requiredSurvey;
+    private boolean savingSurvey;
 
     private ViewPager2 viewPagerSurvey;
     private TextView txtProgress;
@@ -55,6 +58,18 @@ public class SurveyActivity extends AppCompatActivity {
         btnNext = findViewById(R.id.btnNext);
         btnCloseSurvey = findViewById(R.id.btnCloseSurvey);
 
+        requiredSurvey = getIntent().getBooleanExtra(EXTRA_REQUIRED, false);
+        if (requiredSurvey) {
+            btnCloseSurvey.setText("로그아웃");
+            getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+                @Override public void handleOnBackPressed() {
+                    if (savingSurvey) return;
+                    int current = viewPagerSurvey.getCurrentItem();
+                    if (current > 0) viewPagerSurvey.setCurrentItem(current - 1, true);
+                    else confirmRequiredSurveyExit();
+                }
+            });
+        }
         setupQuestions();
 
         SurveyPagerAdapter adapter = new SurveyPagerAdapter(questions);
@@ -64,6 +79,7 @@ public class SurveyActivity extends AppCompatActivity {
         updateProgress(0);
 
         btnCloseSurvey.setOnClickListener(v -> {
+            if (requiredSurvey) { confirmRequiredSurveyExit(); return; }
             Intent intent = new Intent(SurveyActivity.this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);
@@ -98,6 +114,20 @@ public class SurveyActivity extends AppCompatActivity {
                 updateProgress(position);
             }
         });
+    }
+
+    private void confirmRequiredSurveyExit() {
+        if (savingSurvey) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("취향 설문을 완료해 주세요")
+                .setMessage("맞춤 추천을 시작하려면 설문이 필요해요. 지금 나가면 로그아웃되며 다음 로그인 때 다시 진행할 수 있어요.")
+                .setNegativeButton("계속 작성", null)
+                .setPositiveButton("로그아웃", (dialog, which) -> {
+                    FirebaseAuth.getInstance().signOut();
+                    startActivity(new Intent(this, LoginActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    finish();
+                }).show();
     }
 
     private void setupQuestions() {
@@ -473,6 +503,7 @@ public class SurveyActivity extends AppCompatActivity {
     }
 
     private void saveSurveyToFirestore(ArrayList<String> tags, String priority) {
+        if (savingSurvey) return;
         FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
         if (currentUser == null) {
             Toast.makeText(this, "로그인이 필요합니다.", Toast.LENGTH_SHORT).show();
@@ -482,6 +513,9 @@ public class SurveyActivity extends AppCompatActivity {
         Map<String, Object> surveyData = new HashMap<>();
         surveyData.put("user_tags", new ArrayList<>(new java.util.LinkedHashSet<>(tags)));
         surveyData.put("priority_tag", priority);
+        surveyData.put("survey_completed", true);
+        surveyData.put("survey_completed_at", com.google.firebase.firestore.FieldValue.serverTimestamp());
+        savingSurvey = true;
         btnNext.setEnabled(false);
         btnPrev.setEnabled(false);
         btnCloseSurvey.setEnabled(false);
@@ -489,6 +523,7 @@ public class SurveyActivity extends AppCompatActivity {
                 .set(surveyData, SetOptions.merge())
                 .addOnCompleteListener(task -> {
                     if (isFinishing() || isDestroyed()) return;
+                    savingSurvey = false;
                     btnNext.setEnabled(true);
                     btnPrev.setEnabled(true);
                     btnCloseSurvey.setEnabled(true);
@@ -499,7 +534,9 @@ public class SurveyActivity extends AppCompatActivity {
                                 Toast.LENGTH_LONG).show();
                         return;
                     }
-                    startActivity(new Intent(this, RecommendCafeActivity.class));
+                    Intent next = new Intent(this, requiredSurvey ? MainActivity.class : RecommendCafeActivity.class);
+                    if (requiredSurvey) next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    startActivity(next);
                     finish();
                 });
     }
